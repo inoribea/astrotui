@@ -45,7 +45,7 @@ function ensureVenv(pythonCmd: string): void {
 function ensureCliInstalled(): void {
   const venvPython = getVenvPython();
   if (process.env.AQC_FORCE_INSTALL !== "1") {
-    const check = spawnSync(venvPython, ["-m", "pip", "show", "astrocli"], {
+    const check = spawnSync(venvPython, ["-m", "pip", "show", "inoribea-astrocli"], {
       stdio: "ignore",
     });
     if (check.status === 0) return;
@@ -53,11 +53,11 @@ function ensureCliInstalled(): void {
 
   const r = spawnSync(
     venvPython,
-    ["-m", "pip", "install", "--upgrade", "pip", "astrocli"],
+    ["-m", "pip", "install", "--upgrade", "pip", "inoribea-astrocli"],
     { stdio: "pipe" },
   );
   if (r.status !== 0) {
-    throw new Error("Failed to install astrocli. Check network / PyPI access.");
+    throw new Error("Failed to install inoribea-astrocli. Check network / PyPI access.");
   }
 }
 
