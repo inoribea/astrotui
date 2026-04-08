@@ -2,6 +2,7 @@ import React, { useState, useCallback } from "react";
 import { Box, Text, useApp, useInput } from "ink";
 import { loadConfig, ensureEnvironment } from "../utils/python-bridge.js";
 import { SERVICES } from "../utils/services.js";
+import { getSubcommandParams } from "../utils/params.js";
 import { Header } from "./Header.js";
 import { MainMenu } from "./MainMenu.js";
 import { QueryForm } from "./QueryForm.js";
@@ -9,6 +10,7 @@ import { ResultView } from "./ResultView.js";
 import { LoadingScreen } from "./LoadingScreen.js";
 import type { ServiceInfo } from "../utils/services.js";
 import type { QueryResult } from "../utils/python-bridge.js";
+import type { ParamConfig } from "../utils/params.js";
 
 type Screen =
   | { id: "boot" }
@@ -25,9 +27,11 @@ export function App() {
   const [menuCursor, setMenuCursor] = useState(0);
   const [queryText, setQueryText] = useState("");
   const [queryFocus, setQueryFocus] = useState<"subcommand" | "query">("subcommand");
-  const [subcommand, setSubcommand] = useState("");
+  const [subcommandCursor, setSubcommandCursor] = useState(0);
   const [scrollOffset, setScrollOffset] = useState(0);
   const [queryError, setQueryError] = useState<string | null>(null);
+  const [paramValues, setParamValues] = useState<Record<string, string>>({});
+  const [paramCursor, setParamCursor] = useState(0);
 
   useInput((input, key) => {
     if (key.ctrl && input === "c") {
@@ -55,36 +59,78 @@ export function App() {
       setMenuCursor((c) => Math.min(SERVICES.length - 1, c + 1));
     } else if (key.return) {
       const svc = SERVICES[menuCursor];
-      setSubcommand(svc.subcommands[0] || "object");
+      setSubcommandCursor(0);
       setQueryText("");
       setQueryFocus("subcommand");
       setQueryError(null);
+      setParamValues({});
+      setParamCursor(0);
       setScreen({ id: "query", service: svc });
     } else if (input === "q") {
       exit();
     }
   }
 
-  function handleQueryInput(input: string, key: { tab?: boolean; escape?: boolean; return?: boolean }) {
-    if (key.tab) {
-      setQueryFocus((f) => (f === "subcommand" ? "query" : "subcommand"));
-    } else if (key.escape) {
-      setScreen({ id: "menu" });
-    } else if (key.return) {
-      if (!queryText.trim()) {
-        setQueryError("Please enter a query");
-        return;
+  function handleQueryInput(input: string, key: { tab?: boolean; escape?: boolean; return?: boolean; upArrow?: boolean; downArrow?: boolean }) {
+    const queryScreen = screen as { service: ServiceInfo };
+    const subcommands = queryScreen.service.subcommands;
+
+    if (queryFocus === "subcommand") {
+      if (key.upArrow) {
+        setSubcommandCursor((c) => Math.max(0, c - 1));
+      } else if (key.downArrow) {
+        setSubcommandCursor((c) => Math.min(subcommands.length - 1, c + 1));
+      } else if (key.return) {
+        setQueryFocus("query");
+        setParamCursor(0);
+      } else if (key.escape) {
+        setScreen({ id: "menu" });
       }
-      setQueryError(null);
-      const svc = (screen as { service: ServiceInfo }).service;
-      setScreen({ id: "loading", service: svc, query: queryText.trim() });
-      import("../utils/python-bridge.js").then(({ runQuery }) => {
-        const args = [svc.key, subcommand.trim(), queryText.trim()];
-        const result = runQuery(args);
-        setScrollOffset(0);
-        setScreen({ id: "result", service: svc, query: queryText.trim(), result });
-      });
+    } else {
+      const selectedSubcommand = subcommands[subcommandCursor] || "object";
+      const params = getSubcommandParams(queryScreen.service.key, selectedSubcommand);
+
+      if (key.escape) {
+        setQueryFocus("subcommand");
+      } else if (key.tab && params.length > 1) {
+        setParamCursor((c) => (c + 1) % params.length);
+      } else if (key.return) {
+        const args = buildQueryArgs(queryScreen.service.key, selectedSubcommand, params, paramValues, queryText);
+        if (!args) {
+          setQueryError("Please fill in all required parameters");
+          return;
+        }
+        setQueryError(null);
+        const svc = queryScreen.service;
+        setScreen({ id: "loading", service: svc, query: args.join(" ") });
+        import("../utils/python-bridge.js").then(({ runQuery }) => {
+          const result = runQuery(args);
+          setScrollOffset(0);
+          setScreen({ id: "result", service: svc, query: args.join(" "), result });
+        });
+      }
     }
+  }
+
+  function buildQueryArgs(
+    service: string,
+    subcommand: string,
+    params: ParamConfig[],
+    paramValues: Record<string, string>,
+    queryText: string
+  ): string[] | null {
+    if (params.length === 0) {
+      if (!queryText.trim()) return null;
+      return [service, subcommand, queryText.trim()];
+    }
+
+    const args = [service, subcommand];
+    for (const param of params) {
+      const value = paramValues[param.name] || param.default || "";
+      if (param.required && !value.trim()) return null;
+      if (value.trim()) args.push(value.trim());
+    }
+    return args;
   }
 
   function handleResultInput(input: string, key: { upArrow?: boolean; downArrow?: boolean; escape?: boolean }) {
@@ -100,8 +146,11 @@ export function App() {
     } else if (input === "n") {
       const svc = resultScreen.service;
       setQueryText("");
+      setSubcommandCursor(0);
       setQueryFocus("subcommand");
       setQueryError(null);
+      setParamValues({});
+      setParamCursor(0);
       setScreen({ id: "query", service: svc });
     } else if (input === "q") {
       exit();
@@ -141,12 +190,15 @@ export function App() {
       {screen.id === "query" && (
         <QueryForm
           service={screen.service}
-          subcommand={subcommand}
-          setSubcommand={setSubcommand}
+          subcommandCursor={subcommandCursor}
           queryText={queryText}
           setQueryText={setQueryText}
           focus={queryFocus}
           error={queryError}
+          paramValues={paramValues}
+          setParamValues={setParamValues}
+          paramCursor={paramCursor}
+          setParamCursor={setParamCursor}
         />
       )}
       {screen.id === "loading" && (
