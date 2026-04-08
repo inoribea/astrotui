@@ -1,0 +1,95 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync } from "node:fs";
+import { join } from "node:path";
+import os from "node:os";
+import { loadConfig } from "./config.js";
+
+export { loadConfig } from "./config.js";
+
+const BIN_DIR = process.platform === "win32" ? "Scripts" : "bin";
+const PYTHON_BIN = process.platform === "win32" ? "python.exe" : "python";
+const DEFAULT_VENV_ROOT = join(os.homedir(), ".cache", "astroquery-cli");
+
+function getVenvDir(): string {
+  return join(process.env.AQC_VENV_DIR || DEFAULT_VENV_ROOT, "venv");
+}
+
+function getVenvPython(): string {
+  return join(getVenvDir(), BIN_DIR, PYTHON_BIN);
+}
+
+function findPython(): string | null {
+  const candidates = process.env.AQC_PYTHON
+    ? [process.env.AQC_PYTHON]
+    : ["python3", "python"];
+
+  for (const cmd of candidates) {
+    const r = spawnSync(cmd, ["--version"], { stdio: "ignore" });
+    if (r.status === 0) return cmd;
+  }
+  return null;
+}
+
+function ensureVenv(pythonCmd: string): void {
+  const venvPython = getVenvPython();
+  if (existsSync(venvPython)) return;
+
+  const venvDir = getVenvDir();
+  mkdirSync(venvDir, { recursive: true });
+  const r = spawnSync(pythonCmd, ["-m", "venv", venvDir], { stdio: "pipe" });
+  if (r.status !== 0) {
+    throw new Error("Failed to create virtual environment. Is Python 3 available?");
+  }
+}
+
+function ensureCliInstalled(): void {
+  const venvPython = getVenvPython();
+  if (process.env.AQC_FORCE_INSTALL !== "1") {
+    const check = spawnSync(venvPython, ["-m", "pip", "show", "astroquery-cli"], {
+      stdio: "ignore",
+    });
+    if (check.status === 0) return;
+  }
+
+  const r = spawnSync(
+    venvPython,
+    ["-m", "pip", "install", "--upgrade", "pip", "astroquery-cli"],
+    { stdio: "pipe" },
+  );
+  if (r.status !== 0) {
+    throw new Error("Failed to install astroquery-cli. Check network / PyPI access.");
+  }
+}
+
+export interface QueryResult {
+  ok: boolean;
+  data: string;
+  error?: string;
+}
+
+export function ensureEnvironment(): void {
+  const pythonCmd = findPython();
+  if (!pythonCmd) {
+    throw new Error("Python 3 not found. Set AQC_PYTHON to specify interpreter path.");
+  }
+  ensureVenv(pythonCmd);
+  ensureCliInstalled();
+}
+
+export function runQuery(args: string[]): QueryResult {
+  const venvPython = getVenvPython();
+  const fullArgs = ["-m", "src.main", ...args];
+  const r = spawnSync(venvPython, fullArgs, {
+    stdio: ["pipe", "pipe", "pipe"],
+    maxBuffer: 10 * 1024 * 1024,
+    env: { ...process.env, NO_COLOR: "1", TERM: "dumb" },
+  });
+
+  const stdout = r.stdout?.toString("utf-8").trim() ?? "";
+  const stderr = r.stderr?.toString("utf-8").trim() ?? "";
+
+  if (r.status === 0) {
+    return { ok: true, data: stdout };
+  }
+  return { ok: false, data: stderr || stdout, error: stderr || "Query failed" };
+}

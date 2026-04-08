@@ -1,0 +1,44 @@
+{
+  "name": "astrotui",
+  "version": "0.1.0",
+  "description": "Interactive TUI for querying astronomical databases via astrocli",
+  "type": "module",
+  "bin": {
+    "astrotui": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsup",
+    "dev": "tsup src/index.tsx --format esm --dts --target node18 --watch",
+    "start": "node dist/index.js",
+    "prepublishOnly": "npm run build"
+  },
+  "keywords": [
+    "astronomy",
+    "astroquery",
+    "tui",
+    "cli",
+    "simbad",
+    "vizier",
+    "gaia",
+    "alma"
+  ],
+  "license": "BSD-3-Clause",
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "ink": "^6.8.0",
+    "ink-text-input": "^6.0.0",
+    "ink-select-input": "^6.2.0",
+    "ink-spinner": "^5.0.0",
+    "react": "^19.0.0"
+  },
+  "devDependencies": {
+    "@types/react": "^19.0.0",
+    "tsup": "^8.4.0",
+    "typescript": "^5.7.0"
+  }
+}
