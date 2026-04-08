@@ -65,6 +65,54 @@ export interface QueryResult {
   ok: boolean;
   data: string;
   error?: string;
+  errorType?: "syntax" | "runtime" | "network" | "unknown";
+}
+
+function parsePythonError(stderr: string): { message: string; type: QueryResult["errorType"] } {
+  const lines = stderr.split("\n");
+  
+  if (stderr.includes("IndentationError")) {
+    const match = stderr.match(/IndentationError: (.+)/);
+    return {
+      message: match ? `Python syntax error: ${match[1]}` : "Python syntax error (indentation)",
+      type: "syntax",
+    };
+  }
+  
+  if (stderr.includes("SyntaxError")) {
+    const match = stderr.match(/SyntaxError: (.+)/);
+    return {
+      message: match ? `Python syntax error: ${match[1]}` : "Python syntax error",
+      type: "syntax",
+    };
+  }
+  
+  if (stderr.includes("ImportError") || stderr.includes("ModuleNotFoundError")) {
+    return {
+      message: "Python module not found. The backend may need to be reinstalled.",
+      type: "runtime",
+    };
+  }
+  
+  if (stderr.includes("ConnectionError") || stderr.includes("Timeout") || stderr.includes("Network")) {
+    return {
+      message: "Network error. Please check your internet connection.",
+      type: "network",
+    };
+  }
+  
+  if (stderr.includes("FileNotFoundError")) {
+    return {
+      message: "Python backend not found. Please reinstall the package.",
+      type: "runtime",
+    };
+  }
+  
+  const lastLine = lines.filter(l => l.trim() && !l.trim().startsWith("File ")).pop();
+  return {
+    message: lastLine || "Query failed with unknown error",
+    type: "unknown",
+  };
 }
 
 export function ensureEnvironment(): void {
@@ -91,5 +139,12 @@ export function runQuery(args: string[]): QueryResult {
   if (r.status === 0) {
     return { ok: true, data: stdout };
   }
-  return { ok: false, data: stderr || stdout, error: stderr || "Query failed" };
+  
+  const { message, type } = parsePythonError(stderr || stdout);
+  return { 
+    ok: false, 
+    data: message, 
+    error: message,
+    errorType: type,
+  };
 }
