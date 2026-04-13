@@ -1,8 +1,14 @@
-import React, { useState, useCallback } from "react";
+import { useState, useCallback } from "react";
 import { Box, Text, useApp, useInput } from "ink";
 import { loadConfig, ensureEnvironment } from "../utils/python-bridge.js";
 import { SERVICES } from "../utils/services.js";
-import { getSubcommandParams } from "../utils/params.js";
+import {
+  buildCommandArgs,
+  buildCommandPreview,
+  createInitialFieldValues,
+  getCommandSchema,
+} from "../utils/command-schema.js";
+import { formatResultSections } from "../utils/result-format.js";
 import { Header } from "./Header.js";
 import { MainMenu } from "./MainMenu.js";
 import { QueryForm } from "./QueryForm.js";
@@ -10,7 +16,7 @@ import { ResultView } from "./ResultView.js";
 import { LoadingScreen } from "./LoadingScreen.js";
 import type { ServiceInfo } from "../utils/services.js";
 import type { QueryResult } from "../utils/python-bridge.js";
-import type { ParamConfig } from "../utils/params.js";
+import type { CommandSchema } from "../utils/command-schema.js";
 
 type Screen =
   | { id: "boot" }
@@ -25,13 +31,12 @@ export function App() {
   const [bootError, setBootError] = useState<string | null>(null);
 
   const [menuCursor, setMenuCursor] = useState(0);
-  const [queryText, setQueryText] = useState("");
-  const [queryFocus, setQueryFocus] = useState<"subcommand" | "query">("subcommand");
-  const [subcommandCursor, setSubcommandCursor] = useState(0);
+  const [queryFocus, setQueryFocus] = useState<"command" | "fields">("command");
+  const [selectedCommandKey, setSelectedCommandKey] = useState<string>("");
+  const [activeFieldIndex, setActiveFieldIndex] = useState(0);
   const [scrollOffset, setScrollOffset] = useState(0);
   const [queryError, setQueryError] = useState<string | null>(null);
-  const [paramValues, setParamValues] = useState<Record<string, string>>({});
-  const [paramCursor, setParamCursor] = useState(0);
+  const [fieldValues, setFieldValues] = useState<Record<string, string>>({});
 
   useInput((input, key) => {
     if (key.ctrl && input === "c") {
@@ -57,85 +62,101 @@ export function App() {
       setMenuCursor((c) => Math.max(0, c - 1));
     } else if (key.downArrow) {
       setMenuCursor((c) => Math.min(SERVICES.length - 1, c + 1));
-    } else if (key.return) {
-      const svc = SERVICES[menuCursor];
-      setSubcommandCursor(0);
-      setQueryText("");
-      setQueryFocus("subcommand");
-      setQueryError(null);
-      setParamValues({});
-      setParamCursor(0);
-      setScreen({ id: "query", service: svc });
-    } else if (input === "q") {
-      exit();
+      } else if (key.return) {
+        const svc = SERVICES[menuCursor];
+        const initialCommand = svc.subcommands[0] ?? "";
+        setSelectedCommandKey(initialCommand);
+        setFieldValues(createInitialFieldValues(getCommandSchema(svc.key, initialCommand)));
+        setActiveFieldIndex(0);
+        setQueryFocus("command");
+        setQueryError(null);
+        setScreen({ id: "query", service: svc });
+      } else if (input === "q") {
+        exit();
     }
   }
 
-  function handleQueryInput(input: string, key: { tab?: boolean; escape?: boolean; return?: boolean; upArrow?: boolean; downArrow?: boolean }) {
+  function handleQueryInput(_input: string, key: { tab?: boolean; escape?: boolean; return?: boolean; upArrow?: boolean; downArrow?: boolean }) {
     const queryScreen = screen as { service: ServiceInfo };
     const subcommands = queryScreen.service.subcommands;
+    const currentCommandKey = selectedCommandKey || subcommands[0] || "";
+    const commandSchema = getCommandSchema(queryScreen.service.key, currentCommandKey);
+    const fields = commandSchema?.fields ?? [];
 
-    if (queryFocus === "subcommand") {
+    if (queryFocus === "command") {
+      const currentIndex = Math.max(0, subcommands.indexOf(currentCommandKey));
+
       if (key.upArrow) {
-        setSubcommandCursor((c) => Math.max(0, c - 1));
+        const nextCommand = subcommands[Math.max(0, currentIndex - 1)] || subcommands[0] || "";
+        setSelectedCommandKey(nextCommand);
+        setFieldValues(createInitialFieldValues(getCommandSchema(queryScreen.service.key, nextCommand)));
+        setActiveFieldIndex(0);
       } else if (key.downArrow) {
-        setSubcommandCursor((c) => Math.min(subcommands.length - 1, c + 1));
+        const nextCommand = subcommands[Math.min(subcommands.length - 1, currentIndex + 1)] || subcommands[0] || "";
+        setSelectedCommandKey(nextCommand);
+        setFieldValues(createInitialFieldValues(getCommandSchema(queryScreen.service.key, nextCommand)));
+        setActiveFieldIndex(0);
       } else if (key.return) {
-        setQueryFocus("query");
-        setParamCursor(0);
+        if (!commandSchema) {
+          setQueryError("No command schema found for this selection");
+          return;
+        }
+
+        if (fields.length === 0) {
+          const argsResult = buildCommandArgs(queryScreen.service.key, commandSchema, fieldValues);
+          setQueryError(null);
+          const preview = buildCommandPreview(argsResult.args);
+          const svc = queryScreen.service;
+          setScreen({ id: "loading", service: svc, query: preview });
+          import("../utils/python-bridge.js").then(({ runQuery }) => {
+            const result = runQuery(argsResult.args);
+            setScrollOffset(0);
+            setScreen({ id: "result", service: svc, query: preview, result });
+          });
+          return;
+        }
+
+        setQueryFocus("fields");
+        setActiveFieldIndex(0);
       } else if (key.escape) {
         setScreen({ id: "menu" });
       }
     } else {
-      const selectedSubcommand = subcommands[subcommandCursor] || "object";
-      const params = getSubcommandParams(queryScreen.service.key, selectedSubcommand);
-
       if (key.escape) {
-        setQueryFocus("subcommand");
-      } else if (key.tab && params.length > 1) {
-        setParamCursor((c) => (c + 1) % params.length);
+        setQueryFocus("command");
+      } else if (key.tab && fields.length > 1) {
+        setActiveFieldIndex((index) => (index + 1) % fields.length);
       } else if (key.return) {
-        const args = buildQueryArgs(queryScreen.service.key, selectedSubcommand, params, paramValues, queryText);
-        if (!args) {
-          setQueryError("Please fill in all required parameters");
+        if (!commandSchema) {
+          setQueryError("No command schema found for this selection");
           return;
         }
+
+        const argsResult = buildCommandArgs(queryScreen.service.key, commandSchema, fieldValues);
+        if (!argsResult.ok) {
+          const labels = argsResult.missingFields.map((field) => field.label).join(", ");
+          setQueryError(`Please fill in required fields: ${labels}`);
+          return;
+        }
+
         setQueryError(null);
+        const preview = buildCommandPreview(argsResult.args);
         const svc = queryScreen.service;
-        setScreen({ id: "loading", service: svc, query: args.join(" ") });
+        setScreen({ id: "loading", service: svc, query: preview });
         import("../utils/python-bridge.js").then(({ runQuery }) => {
-          const result = runQuery(args);
+          const result = runQuery(argsResult.args);
           setScrollOffset(0);
-          setScreen({ id: "result", service: svc, query: args.join(" "), result });
+          setScreen({ id: "result", service: svc, query: preview, result });
         });
       }
     }
   }
 
-  function buildQueryArgs(
-    service: string,
-    subcommand: string,
-    params: ParamConfig[],
-    paramValues: Record<string, string>,
-    queryText: string
-  ): string[] | null {
-    if (params.length === 0) {
-      if (!queryText.trim()) return null;
-      return [service, subcommand, queryText.trim()];
-    }
-
-    const args = [service, subcommand];
-    for (const param of params) {
-      const value = paramValues[param.name] || param.default || "";
-      if (param.required && !value.trim()) return null;
-      if (value.trim()) args.push(value.trim());
-    }
-    return args;
-  }
-
   function handleResultInput(input: string, key: { upArrow?: boolean; downArrow?: boolean; escape?: boolean }) {
     const resultScreen = screen as { result: QueryResult; service: ServiceInfo };
-    const lineCount = resultScreen.result.data.split("\n").length;
+    const lineCount = resultScreen.result.ok
+      ? formatResultSections({ data: resultScreen.result.data, warnings: resultScreen.result.warnings }).dataLines.length
+      : resultScreen.result.data.split("\n").length;
 
     if (key.upArrow) {
       setScrollOffset((o) => Math.max(0, o - 1));
@@ -145,12 +166,12 @@ export function App() {
       setScreen({ id: "menu" });
     } else if (input === "n") {
       const svc = resultScreen.service;
-      setQueryText("");
-      setSubcommandCursor(0);
-      setQueryFocus("subcommand");
+      const initialCommand = svc.subcommands[0] ?? "";
+      setSelectedCommandKey(initialCommand);
+      setFieldValues(createInitialFieldValues(getCommandSchema(svc.key, initialCommand)));
+      setActiveFieldIndex(0);
+      setQueryFocus("command");
       setQueryError(null);
-      setParamValues({});
-      setParamCursor(0);
       setScreen({ id: "query", service: svc });
     } else if (input === "q") {
       exit();
@@ -190,15 +211,12 @@ export function App() {
       {screen.id === "query" && (
         <QueryForm
           service={screen.service}
-          subcommandCursor={subcommandCursor}
-          queryText={queryText}
-          setQueryText={setQueryText}
+          selectedCommand={getCommandSchema(screen.service.key, selectedCommandKey || screen.service.subcommands[0] || "") as CommandSchema | undefined}
           focus={queryFocus}
           error={queryError}
-          paramValues={paramValues}
-          setParamValues={setParamValues}
-          paramCursor={paramCursor}
-          setParamCursor={setParamCursor}
+          fieldValues={fieldValues}
+          setFieldValues={setFieldValues}
+          activeFieldIndex={activeFieldIndex}
         />
       )}
       {screen.id === "loading" && (

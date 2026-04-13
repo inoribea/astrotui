@@ -90,15 +90,50 @@ Refactor AstroTUI from a thin CLI wrapper into a real Ink TUI with:
 
 ## Planned work
 
-- [ ] Replace split metadata with unified `src/utils/command-schema.ts`
-- [ ] Add schema-driven argument builder helper
-- [ ] Refactor `QueryForm.tsx` to primary + secondary + preview layout
-- [ ] Refactor `App.tsx` to store selected command and schema-based form state
-- [ ] Redesign `ResultView.tsx` to separate summary/warnings/data
-- [ ] Improve table/text rendering for terminal output
-- [ ] Verify representative flows: Gaia, VizieR, ADS, IRSA, Splatalogue
+- [x] Replace split metadata with unified `src/utils/command-schema.ts`
+- [x] Add schema-driven argument builder helper
+- [x] Refactor `QueryForm.tsx` to primary + secondary + preview layout
+- [x] Refactor `App.tsx` to store selected command and schema-based form state
+- [x] Redesign `ResultView.tsx` to separate summary/warnings/data
+- [x] Improve table/text rendering for terminal output
+- [x] Verify representative flows: Gaia, VizieR, ADS, IRSA, Splatalogue
 
 ## Progress log
+
+### 2026-04-13
+
+- created `src/utils/command-schema.ts` — unified schema merging services.ts + params.ts
+  - CommandField with kind (positional/option), section (primary/secondary/options/advanced)
+  - CommandSchema with key, label, description, fields, help, examples
+  - CommandService with key, label, description, alias, commands
+  - buildCommandArgs() — schema-driven positional + named option builder
+  - buildCommandPreview() — CLI preview with proper quoting
+  - getCommandSchema(), getServiceSchema(), getCommandFieldsBySection(), createInitialFieldValues()
+  - corrected command key mismatches: gaia adql→adql-query, jpl horizons/sbdb, exoplanet query, etc.
+- refactored `services.ts` — now derives from COMMAND_SERVICES, backward-compatible ServiceInfo
+- refactored `params.ts` — now derives from command-schema via getCommandSchema(), backward-compatible
+- refactored `App.tsx` — replaced ad-hoc buildQueryArgs with schema-driven buildCommandArgs
+  - state: selectedCommandKey + fieldValues + activeFieldIndex instead of queryText + paramCursor
+  - command preview shown before submit
+  - missing field labels in error messages
+- refactored `QueryForm.tsx` — primary/secondary/options/advanced section layout
+  - command preview panel at bottom
+  - field sections with required marker (*) and flag display for options
+  - Tab cycles through fields within sections
+- created `src/utils/result-format.ts` — result parsing and formatting
+  - extractWarningLines() — extracts Warning/Notice lines from stderr
+  - formatResultSections() — separates warnings from data, trims blank lines
+  - isTableLikeOutput() — detects aligned or pipe-separated tables
+  - parseTableColumns() — parses table into headers/rows/columnWidths
+  - formatTableRow() — aligns cells with padding
+- redesigned `ResultView.tsx` — three-panel layout
+  - summary panel (green border): service, query, line count, table/text indicator
+  - warnings panel (yellow border, hidden when empty): extracted warning lines
+  - data panel (cyan for tables, gray for text): line numbers for scrollable output, table column alignment
+  - error view: same three-panel structure with error type hints
+- added `python-bridge.ts` QueryResult.warnings field — extracts Warning/Notice from stderr
+- added unit tests: test/command-schema.test.ts (4 tests), test/result-format.test.ts (7 tests)
+- verified all 5 representative flows: Gaia, VizieR, ADS, IRSA, Splatalogue
 
 ### 2026-04-08
 

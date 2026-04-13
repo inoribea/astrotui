@@ -1,33 +1,32 @@
-import React, { useState } from "react";
 import { Box, Text } from "ink";
 import TextInput from "ink-text-input";
 import type { ServiceInfo } from "../utils/services.js";
-import { getSubcommandParams, type ParamConfig } from "../utils/params.js";
+import {
+  buildCommandArgs,
+  buildCommandPreview,
+  getCommandFieldsBySection,
+  type CommandField,
+  type CommandSchema,
+} from "../utils/command-schema.js";
 
 interface QueryFormProps {
   service: ServiceInfo;
-  subcommandCursor: number;
-  queryText: string;
-  setQueryText: (v: string) => void;
-  focus: "subcommand" | "query";
+  selectedCommand?: CommandSchema;
+  focus: "command" | "fields";
   error: string | null;
-  paramValues: Record<string, string>;
-  setParamValues: (v: Record<string, string>) => void;
-  paramCursor: number;
-  setParamCursor: (v: number) => void;
+  fieldValues: Record<string, string>;
+  setFieldValues: (v: Record<string, string>) => void;
+  activeFieldIndex: number;
 }
 
 export function QueryForm({
   service,
-  subcommandCursor,
-  queryText,
-  setQueryText,
+  selectedCommand,
   focus,
   error,
-  paramValues,
-  setParamValues,
-  paramCursor,
-  setParamCursor,
+  fieldValues,
+  setFieldValues,
+  activeFieldIndex,
 }: QueryFormProps) {
   const subcommands = service.subcommands;
 
@@ -44,8 +43,11 @@ export function QueryForm({
     );
   }
 
-  const selectedSubcommand = subcommands[subcommandCursor];
-  const params = getSubcommandParams(service.key, selectedSubcommand);
+  const command = selectedCommand;
+  const sections = command ? getCommandFieldsBySection(command) : { primary: [], secondary: [], options: [], advanced: [] };
+  const allFields = command?.fields ?? [];
+  const previewArgs = command ? buildCommandArgs(service.key, command, fieldValues).args : [service.key];
+  const preview = buildCommandPreview(previewArgs);
 
   return (
     <Box flexDirection="column" paddingX={1}>
@@ -57,18 +59,18 @@ export function QueryForm({
       <Box
         flexDirection="column"
         borderStyle="round"
-        borderColor={focus === "subcommand" ? "cyan" : "gray"}
+        borderColor={focus === "command" ? "cyan" : "gray"}
         paddingX={1}
         marginBottom={1}
       >
-        {focus === "subcommand" && (
+        {focus === "command" && (
           <Box flexDirection="column" marginBottom={1}>
             <Text bold underline>
-              Select subcommand:
+              Select command:
             </Text>
             <Box flexDirection="column" marginTop={1}>
-              {subcommands.map((cmd, i) => {
-                const selected = i === subcommandCursor;
+              {subcommands.map((cmd) => {
+                const selected = cmd === command?.key;
                 return (
                   <Box key={cmd}>
                     <Text color={selected ? "cyan" : undefined} bold={selected}>
@@ -82,60 +84,23 @@ export function QueryForm({
           </Box>
         )}
 
-        {focus === "query" && (
+        {focus === "fields" && command && (
           <Box flexDirection="column">
             <Box marginBottom={1}>
-              <Text bold>Subcommand: </Text>
-              <Text color="cyan" bold>{selectedSubcommand}</Text>
+              <Text bold>Command: </Text>
+              <Text color="cyan" bold>{command.key}</Text>
+              <Text dimColor> — {command.description}</Text>
             </Box>
 
-            {params.length === 0 ? (
-              <Box flexDirection="column">
-                <Box>
-                  <Text bold>Query: </Text>
-                  <TextInput
-                    value={queryText}
-                    onChange={setQueryText}
-                    placeholder="M31, NGC 224, Andromeda Galaxy"
-                  />
-                </Box>
-                <Box marginTop={1}>
-                  <Text dimColor>
-                    {"  "}Example: M31, NGC 224, Andromeda Galaxy
-                  </Text>
-                </Box>
-              </Box>
-            ) : (
-              <Box flexDirection="column">
-                {params.map((param, i) => {
-                  const selected = i === paramCursor;
-                  const value = paramValues[param.name] || param.default || "";
-                  
-                  return (
-                    <Box key={param.name} flexDirection="column" marginBottom={1}>
-                      <Box>
-                        <Text bold={selected} color={selected ? "cyan" : undefined}>
-                          {selected ? "▸ " : "  "}
-                          {param.label}:
-                        </Text>
-                        {selected ? (
-                          <TextInput
-                            value={value}
-                            onChange={(v) => setParamValues({ ...paramValues, [param.name]: v })}
-                            placeholder={param.placeholder}
-                          />
-                        ) : (
-                          <Text dimColor>{value || param.placeholder}</Text>
-                        )}
-                      </Box>
-                      {param.help && (
-                        <Text dimColor>    {param.help}</Text>
-                      )}
-                    </Box>
-                  );
-                })}
-              </Box>
-            )}
+            {renderFieldSection("Primary input", sections.primary, allFields, activeFieldIndex, fieldValues, setFieldValues)}
+            {renderFieldSection("Secondary inputs", sections.secondary, allFields, activeFieldIndex, fieldValues, setFieldValues)}
+            {renderFieldSection("Options", sections.options, allFields, activeFieldIndex, fieldValues, setFieldValues)}
+            {renderFieldSection("Advanced", sections.advanced, allFields, activeFieldIndex, fieldValues, setFieldValues)}
+
+            <Box flexDirection="column" borderStyle="round" borderColor="blue" paddingX={1} marginTop={1}>
+              <Text bold color="blue">Command preview</Text>
+              <Text>{preview}</Text>
+            </Box>
           </Box>
         )}
       </Box>
@@ -152,23 +117,61 @@ export function QueryForm({
       )}
 
       <Box marginTop={1}>
-        {focus === "subcommand" ? (
+        {focus === "command" ? (
           <Text dimColor>↑↓ Select · Enter Confirm · Esc Back</Text>
-        ) : params.length > 1 ? (
-          <Text dimColor>Tab Next · Enter Submit · Esc Back to subcommand</Text>
+        ) : allFields.length > 1 ? (
+          <Text dimColor>Tab Next · Enter Submit · Esc Back to command list</Text>
         ) : (
-          <Text dimColor>Enter Submit · Esc Back to subcommand</Text>
+          <Text dimColor>Enter Submit · Esc Back to command list</Text>
         )}
       </Box>
     </Box>
   );
 }
 
-// Contextual help for each subcommand
-const SUBCOMMAND_HELP: Record<string, string> = {
-  object: "Query by name/ID",
-  "find-catalogs": "Search catalogs",
-  search: "Search query",
-  bibcode: "Bibliographic code",
-  region: "Region search",
-};
+function renderFieldSection(
+  title: string,
+  fields: CommandField[],
+  allFields: CommandField[],
+  activeFieldIndex: number,
+  fieldValues: Record<string, string>,
+  setFieldValues: (v: Record<string, string>) => void,
+) {
+  if (fields.length === 0) {
+    return null;
+  }
+
+  return (
+    <Box flexDirection="column" borderStyle="round" borderColor="gray" paddingX={1} marginBottom={1}>
+      <Text bold>{title}</Text>
+      {fields.map((field) => {
+        const selected = allFields[activeFieldIndex]?.key === field.key;
+        const value = fieldValues[field.key] ?? field.defaultValue ?? "";
+
+        return (
+          <Box key={field.key} flexDirection="column" marginTop={1}>
+            <Box>
+              <Text bold={selected} color={selected ? "cyan" : undefined}>
+                {selected ? "▸ " : "  "}
+                {field.label}
+                {field.required ? " *" : ""}
+                {field.kind === "option" && field.flag ? ` (${field.flag})` : ""}
+                :
+              </Text>
+              {selected ? (
+                <TextInput
+                  value={value}
+                  onChange={(nextValue) => setFieldValues({ ...fieldValues, [field.key]: nextValue })}
+                  placeholder={field.placeholder}
+                />
+              ) : (
+                <Text dimColor>{value || field.placeholder}</Text>
+              )}
+            </Box>
+            {field.help && <Text dimColor>    {field.help}</Text>}
+          </Box>
+        );
+      })}
+    </Box>
+  );
+}

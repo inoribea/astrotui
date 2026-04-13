@@ -3,6 +3,7 @@ import { existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import os from "node:os";
 import { loadConfig } from "./config.js";
+import { extractWarningLines } from "./result-format.js";
 
 export { loadConfig } from "./config.js";
 
@@ -64,6 +65,7 @@ function ensureCliInstalled(): void {
 export interface QueryResult {
   ok: boolean;
   data: string;
+  warnings?: string[];
   error?: string;
   errorType?: "syntax" | "runtime" | "network" | "unknown";
 }
@@ -84,6 +86,14 @@ function parsePythonError(stderr: string): { message: string; type: QueryResult[
     return {
       message: match ? `Python syntax error: ${match[1]}` : "Python syntax error",
       type: "syntax",
+    };
+  }
+
+  if (stderr.includes("MarkupError")) {
+    const match = stderr.match(/MarkupError: (.+)/);
+    return {
+      message: match ? `Backend rendering error: ${match[1]}` : "Backend rendering error (Rich markup)",
+      type: "runtime",
     };
   }
   
@@ -108,7 +118,7 @@ function parsePythonError(stderr: string): { message: string; type: QueryResult[
     };
   }
   
-  const lastLine = lines.filter(l => l.trim() && !l.trim().startsWith("File ")).pop();
+  const lastLine = lines.filter(l => l.trim() && !l.trim().startsWith("File ") && !l.trim().startsWith("│") && !l.trim().startsWith("╭") && !l.trim().startsWith("╰")).pop();
   return {
     message: lastLine || "Query failed with unknown error",
     type: "unknown",
@@ -137,7 +147,7 @@ export function runQuery(args: string[]): QueryResult {
   const stderr = r.stderr?.toString("utf-8").trim() ?? "";
 
   if (r.status === 0) {
-    return { ok: true, data: stdout };
+    return { ok: true, data: stdout, warnings: extractWarningLines(stderr) };
   }
   
   const { message, type } = parsePythonError(stderr || stdout);
